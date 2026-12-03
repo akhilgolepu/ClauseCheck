@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Lint, types and tests. Postgres runs as a service, so the store tests run
+  # here too. Tests needing the downloaded corpus skip (raw text isn't committed).
+  checks:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: clausecheck
+          POSTGRES_PASSWORD: clausecheck
+          POSTGRES_DB: clausecheck
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U clausecheck -d clausecheck"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://clausecheck:clausecheck@localhost:5432/clausecheck
+      TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.cache/tiktoken
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies (CPU torch first)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: .cache/tiktoken
+          key: tiktoken-cl100k_base
+      - run: make check
+
+  # Dev-subset retrieval eval with a regression gate (FR-OPS-2). Off until the
+  # repository variable CLAUSECHECK_EVAL is "true": it needs verified dev labels and
+  # a committed reference (python -m eval.regression --make-reference ...).
+  # Retrieval only, on CPU; generation isn't part of the gate.
+  dev-eval:
+    if: ${{ vars.CLAUSECHECK_EVAL == 'true' }}
+    needs: checks
+    runs-on: ubuntu-24.04
+    env:
+      TIKTOKEN_CACHE_DIR: ${{ github.workspace }}/.cache/tiktoken
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface
+      EVAL_LIMIT: ${{ vars.EVAL_LIMIT || '20' }}
+      EVAL_TOLERANCE: ${{ vars.EVAL_TOLERANCE || '0.05' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies (CPU torch first)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cache/tiktoken
+            .cache/huggingface
+          key: models-${{ hashFiles('configs/retrieval.yaml') }}
+      - uses: actions/cache@v4
+        with:
+          path: data/raw
+          key: corpus-${{ hashFiles('data/corpus_manifest.json') }}
+      # Downloads the corpus and refuses files whose hash differs from the manifest.
+      - run: make ingest
+      - name: Retrieval eval on the dev subset
+        run: python -m eval.run --config configs/retrieval.yaml --split dev --no-generation --limit "$EVAL_LIMIT"
+      - name: Regression gate
+        run: python -m eval.regression --reference eval/reference/dev_subset.json --tolerance "$EVAL_TOLERANCE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dev-eval-run
+          path: eval/runs/*.json
