@@ -54,7 +54,12 @@ CLAUSES = [
     _clause("D1", "2", "Electronic signatures are unique to one individual."),
     _clause("D2", "1", "Risk review should consider new knowledge."),
 ]
-DOCS = [{"doc_id": "D1", "title": "Doc one"}, {"doc_id": "D2", "title": "Doc two"}]
+# Version and effective date live on the document row (as in the manifest);
+# clauses read them back from there.
+DOCS = [
+    {"doc_id": "D1", "title": "Doc one", "version": "v1"},
+    {"doc_id": "D2", "title": "Doc two", "version": "v1"},
+]
 CHUNKS = [
     Chunk(c.key, c.doc_id, c.text, 0, len(c.text), [c.key], 12, f"{c.doc_id} > Top")
     for c in CLAUSES

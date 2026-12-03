@@ -202,6 +202,7 @@ class PgStore:
         return [Chunk(r[0], r[1], r[2], r[3], r[4], list(r[5]), r[6], r[7]) for r in rows]
 
     def clauses(self, doc_ids: list[str] | None = None) -> list[Clause]:
+        """Clauses in document order; version and effective date come from the document row."""
         rows = self.conn.execute(
             """SELECT c.doc_id, d.version, d.effective_date, c.section_path, c.clause_id,
                       c.title, c.text, c.cross_refs, c.page
