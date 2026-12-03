@@ -21,10 +21,16 @@ CFR_REF = re.compile(r"\b(11\.\d+)((?:\([a-z0-9]+\))*)")
 PARAGRAPH_OF_SECTION = re.compile(
     r"paragraphs?\s+((?:\([a-z0-9]+\)|,|\s|and|or)+?)\s*of\s+this\s+section"
 )
-SECTION_REF = re.compile(r"\b[Ss]ections?\s+((?:[IVX]+\.)?\d+(?:\.\d+)*)")
-ANNEX_REF = re.compile(r"\bAnnex\s+([IVX]+|\d+)\b")
-# "ICH Q10, Section 1.6.1": a section in another corpus document, stored as "ICH-Q10:1.6.1"
-CROSS_DOC_SECTION = re.compile(r"\bICH\s+(Q9|Q10)(?:\s*\(R1\))?,?\s+[Ss]ection\s+(\d+(?:\.\d+)*)")
+# A same-document section; "Section 2.7 of ICH Q10" belongs to CROSS_DOC_SECTION instead.
+SECTION_REF = re.compile(r"\b[Ss]ections?\s+((?:[IVX]+\.)?\d+(?:\.\d+)*)(?!\.?\d)(?!\s+of\s+ICH)")
+# "Annex II" is the annex; "Annex II.2" is its sub-section, clause "II.2"
+ANNEX_REF = re.compile(r"\bAnnex\s+([IVX]+|\d+)(?:\.(\d+))?\b")
+# A section in another corpus document, stored as "ICH-Q10:1.6.1":
+# "ICH Q10, Section 1.6.1" or "Section 2.7 of ICH Q10"
+CROSS_DOC_SECTION = re.compile(
+    r"\bICH\s+(?P<doc>Q9|Q10)(?:\s*\(R1\))?,?\s+[Ss]ection\s+(?P<sec>\d+(?:\.\d+)*)"
+    r"|\b[Ss]ection\s+(?P<sec2>\d+(?:\.\d+)*)\s+of\s+ICH\s+(?P<doc2>Q9|Q10)\b"
+)
 ICH_DOC_IDS = {"Q9": "ICH-Q9R1", "Q10": "ICH-Q10"}
 
 
@@ -54,7 +60,10 @@ def find_cross_refs(clause: Clause, ids: set[str]) -> list[str]:
                 candidates.append(f"{_section_of(clause.clause_id)}({letter})")
     else:
         candidates += [m.group(1) for m in SECTION_REF.finditer(text)]
-        candidates += [f"Annex {m.group(1)}" for m in ANNEX_REF.finditer(text)]
+        candidates += [
+            f"{m.group(1)}.{m.group(2)}" if m.group(2) else f"Annex {m.group(1)}"
+            for m in ANNEX_REF.finditer(text)
+        ]
 
     own = {clause.clause_id, _section_of(clause.clause_id)}
     refs: list[str] = []
@@ -70,7 +79,8 @@ def find_cross_refs(clause: Clause, ids: set[str]) -> list[str]:
             refs.append(doc_id)
     # Resolved against the other document later (expansion looks the key up in the corpus).
     for m in CROSS_DOC_SECTION.finditer(text):
-        target = f"{ICH_DOC_IDS[m.group(1)]}:{m.group(2)}"
+        doc, section = m.group("doc") or m.group("doc2"), m.group("sec") or m.group("sec2")
+        target = f"{ICH_DOC_IDS[doc]}:{section}"
         if not target.startswith(clause.doc_id + ":") and target not in refs:
             refs.append(target)
     return refs

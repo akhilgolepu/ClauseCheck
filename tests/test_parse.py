@@ -106,6 +106,13 @@ def test_cross_refs(corpus: dict[str, dict[str, Clause]]) -> None:
     # "(see ICH Q10, Section 1.6.1)" names a clause in another document
     assert "ICH-Q10:1.6.1" in corpus["ICH-Q9R1"]["5.3"].cross_refs
     assert "1.6.1" in corpus["ICH-Q10"]
+    # "(See Section 2.7 of ICH Q10)": the other word order
+    assert "ICH-Q10:2.7" in corpus["ICH-Q9R1"]["6.1"].cross_refs
+    assert "ICH-Q10:2.7" in corpus["ICH-Q9R1"]["II.9"].cross_refs
+    # "Annex II.2" names the sub-section, not the whole annex
+    assert "II.2" in corpus["ICH-Q9R1"]["6.1"].cross_refs
+    assert "II.1" in corpus["ICH-Q9R1"]["II.2"].cross_refs
+    assert "II.4" in corpus["ICH-Q9R1"]["II.9"].cross_refs
 
 
 def test_tables_are_read_cell_by_cell(corpus: dict[str, dict[str, Clause]]) -> None:
