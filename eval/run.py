@@ -11,7 +11,6 @@ import argparse
 import hashlib
 import statistics
 import sys
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,6 +18,7 @@ from typing import Any
 import yaml
 
 from core.settings import PROJECT_ROOT, get_settings
+from core.telemetry import QueryTrace
 from eval.dataset import EvalItem, load_items, validate
 from eval.metrics import percentile, recall_at_budget, recall_at_k, reciprocal_rank
 from eval.runlog import _git, save_run
@@ -95,9 +95,10 @@ def run(
 
     details, ret_s, gen_s, total_s, tok_in, tok_out = [], [], [], [], [], []
     for item in items:
-        started = time.perf_counter()
-        hits = retriever.search(item.question, max(top_k, EVAL_DEPTH))
-        ret_s.append(time.perf_counter() - started)
+        trace = QueryTrace()
+        with trace.stage("retrieval"):
+            hits = retriever.search(item.question, max(top_k, EVAL_DEPTH))
+        ret_s.append(trace.stages_ms["retrieval"] / 1000)
         ranked = [set(h.chunk.clause_ids) for h in hits]
         sizes = [h.chunk.n_tokens for h in hits]
         hits = hits[:top_k]
@@ -113,8 +114,17 @@ def run(
             record |= {f"recall@{b}tok": recall_at_budget(ranked, sizes, gold, b) for b in BUDGETS}
             record["rr"] = reciprocal_rank(ranked, gold)
         if client is not None:
-            completion = answer(client, item.question, hits[: gen_cfg.get("context_k", 5)])
-            gen_s.append(completion.latency_s)
+            with trace.stage("generation"):
+                completion = answer(client, item.question, hits[: gen_cfg.get("context_k", 5)])
+            trace.record_llm(
+                "generation",
+                completion.model,
+                completion.tokens_in,
+                completion.tokens_out,
+                gen_cfg.get("usd_per_mtok_in", 0.0),
+                gen_cfg.get("usd_per_mtok_out", 0.0),
+            )
+            gen_s.append(trace.stages_ms["generation"] / 1000)
             tok_in.append(completion.tokens_in)
             tok_out.append(completion.tokens_out)
             record |= {
@@ -122,7 +132,8 @@ def run(
                 "tokens_in": completion.tokens_in,
                 "tokens_out": completion.tokens_out,
             }
-        total_s.append(time.perf_counter() - started)
+        total_s.append(sum(trace.stages_ms.values()) / 1000)
+        record["trace"] = trace.to_record()  # per-stage latency, tokens, cost
         details.append(record)
         if verbose:
             print(f"  {item.id} {item.type:<13} r@5={record.get('recall@5', '-')}", flush=True)
