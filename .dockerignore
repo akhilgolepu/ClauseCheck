@@ -2,8 +2,11 @@
 .venv
 .env
 Docs
+# Corpus text stays out of the image (licensing, PRD DR3); the API reads it from Postgres
 data/raw
+data/parsed
 data/private
+data/cache
 **/__pycache__
 .pytest_cache
 .mypy_cache
