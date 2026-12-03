@@ -39,3 +39,9 @@ variants:
     set: {retrieval.embedder.model: BAAI/bge-base-en-v1.5}
   - name: clause+headers max256 / hybrid + rerank
     set: {chunking.max_tokens: 256}
+
+  # Cross-reference expansion (FR-RET-4): kept only if it measurably helps
+  - name: clause+headers / hybrid + rerank + xref top3
+    set: {retrieval.expand.enabled: true, retrieval.expand.top_n: 3}
+  - name: clause+headers / hybrid + rerank + xref top1
+    set: {retrieval.expand.enabled: true, retrieval.expand.top_n: 1}

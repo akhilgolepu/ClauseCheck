@@ -23,6 +23,9 @@ PARAGRAPH_OF_SECTION = re.compile(
 )
 SECTION_REF = re.compile(r"\b[Ss]ections?\s+((?:[IVX]+\.)?\d+(?:\.\d+)*)")
 ANNEX_REF = re.compile(r"\bAnnex\s+([IVX]+|\d+)\b")
+# "ICH Q10, Section 1.6.1": a section in another corpus document, stored as "ICH-Q10:1.6.1"
+CROSS_DOC_SECTION = re.compile(r"\bICH\s+(Q9|Q10)(?:\s*\(R1\))?,?\s+[Ss]ection\s+(\d+(?:\.\d+)*)")
+ICH_DOC_IDS = {"Q9": "ICH-Q9R1", "Q10": "ICH-Q10"}
 
 
 def _resolve(ref: str, ids: set[str]) -> str | None:
@@ -65,6 +68,11 @@ def find_cross_refs(clause: Clause, ids: set[str]) -> list[str]:
     for doc_id, pattern in DOC_MENTIONS.items():
         if doc_id != clause.doc_id and pattern.search(text) and doc_id not in refs:
             refs.append(doc_id)
+    # Resolved against the other document later (expansion looks the key up in the corpus).
+    for m in CROSS_DOC_SECTION.finditer(text):
+        target = f"{ICH_DOC_IDS[m.group(1)]}:{m.group(2)}"
+        if not target.startswith(clause.doc_id + ":") and target not in refs:
+            refs.append(target)
     return refs
 
 

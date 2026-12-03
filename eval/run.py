@@ -70,7 +70,7 @@ def run(
     manifest = load_manifest(get_settings().corpus_manifest_path)
     titles = {d["doc_id"]: d["title"] for d in manifest["documents"]}
     chunks = build_chunks(clauses, config["chunking"], titles)
-    retriever = build_retriever(chunks, config["retrieval"])
+    retriever = build_retriever(chunks, config["retrieval"], clauses)
     retriever.search("warm-up", 1)  # untimed: loads models onto the GPU
     top_k = config["retrieval"].get("top_k", 10)
 

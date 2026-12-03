@@ -103,6 +103,9 @@ def test_cross_refs(corpus: dict[str, dict[str, Clause]]) -> None:
     assert corpus["21CFR11"]["11.50(b)"].cross_refs == ["11.50(a)"]  # "paragraphs (a)(1), ..."
     assert "ICH-Q9R1" in corpus["ICH-Q10"]["1.6.2"].cross_refs
     assert "Annex II" in corpus["ICH-Q9R1"]["6"].cross_refs
+    # "(see ICH Q10, Section 1.6.1)" names a clause in another document
+    assert "ICH-Q10:1.6.1" in corpus["ICH-Q9R1"]["5.3"].cross_refs
+    assert "1.6.1" in corpus["ICH-Q10"]
 
 
 def test_tables_are_read_cell_by_cell(corpus: dict[str, dict[str, Clause]]) -> None:

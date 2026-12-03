@@ -22,6 +22,9 @@ retrieval:
     enabled: true
     model: BAAI/bge-reranker-base
     depth: 50           # candidates the cross-encoder rescores per query
+  expand:
+    enabled: false      # follow cross-references of the top hits (FR-RET-4); ablated
+    top_n: 3
 
 generation:
   enabled: false        # Phase 2 is retrieval-only

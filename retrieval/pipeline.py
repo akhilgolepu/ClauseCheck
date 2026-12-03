@@ -6,7 +6,8 @@ what is evaluated is what is served. Config shape (see configs/retrieval.yaml):
     chunking:  {strategy: fixed | clause, max_tokens, overlap_tokens, headers}
     retrieval: {method: bm25 | dense | hybrid, rrf_k, depth,
                 embedder: {model, query_prefix, passage_prefix},
-                reranker: {enabled, model, depth}}
+                reranker: {enabled, model, depth},
+                expand: {enabled, top_n}}
 """
 
 from functools import lru_cache
@@ -17,6 +18,7 @@ from ingest.schema import Clause
 from retrieval.base import Retriever
 from retrieval.bm25 import BM25Retriever
 from retrieval.dense import DenseRetriever, Embedder, SentenceTransformerEncoder
+from retrieval.expand import CrossRefExpander
 from retrieval.hybrid import HybridRetriever
 from retrieval.rerank import CrossEncoderScorer, RerankedRetriever
 
@@ -73,7 +75,9 @@ def _dense(chunks: list[Chunk], cfg: dict[str, Any]) -> DenseRetriever:
     return DenseRetriever(chunks, embedder)
 
 
-def build_retriever(chunks: list[Chunk], cfg: dict[str, Any]) -> Retriever:
+def build_retriever(
+    chunks: list[Chunk], cfg: dict[str, Any], clauses: list[Clause] | None = None
+) -> Retriever:
     method = cfg["method"]
     retriever: Retriever
     if method == "bm25":
@@ -91,4 +95,9 @@ def build_retriever(chunks: list[Chunk], cfg: dict[str, Any]) -> Retriever:
     rerank = cfg.get("reranker") or {}
     if rerank.get("enabled"):
         retriever = RerankedRetriever(retriever, _scorer(rerank["model"]), rerank.get("depth", 50))
+    expand = cfg.get("expand") or {}
+    if expand.get("enabled"):
+        if clauses is None:
+            raise ValueError("cross-reference expansion needs the parsed clauses")
+        retriever = CrossRefExpander(retriever, chunks, clauses, top_n=expand.get("top_n", 3))
     return retriever
