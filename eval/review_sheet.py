@@ -9,6 +9,7 @@ item verified stays a manual edit of data/eval/<split>.jsonl.
 """
 
 import argparse
+import json
 import re
 from pathlib import Path
 
@@ -43,8 +44,8 @@ def _source_pointer(clause: Clause, doc: dict) -> str:
     return f"{doc['title']}, PDF page {clause.page} ([source]({doc['source_url']}))"
 
 
-def build_sheet(items: list[EvalItem], clauses: list[Clause], split: str) -> str:
-    docs = {d["doc_id"]: d for d in load_manifest(get_settings().corpus_manifest_path)["documents"]}
+def clause_index(clauses: list[Clause]) -> tuple[dict[str, str], dict[str, Clause]]:
+    """Rendered text for every key (clauses and eCFR sub-paragraphs) and its owning clause."""
     texts: dict[str, str] = {}
     owner: dict[str, Clause] = {}
     by_doc: dict[str, list[Clause]] = {}
@@ -58,6 +59,38 @@ def build_sheet(items: list[EvalItem], clauses: list[Clause], split: str) -> str
             for key in spans:
                 if key == clause.key or key.startswith(clause.key + "("):
                     owner[key] = clause
+    return texts, owner
+
+
+def manifest_docs() -> dict[str, dict]:
+    return {d["doc_id"]: d for d in load_manifest(get_settings().corpus_manifest_path)["documents"]}
+
+
+def clause_block(
+    key: str, texts: dict[str, str], owner: dict[str, Clause], docs: dict, label: str = ""
+) -> list[str]:
+    """A key's source pointer and quoted text, as sheet lines."""
+    clause = owner[key]
+    quoted = "\n".join(f"> {ln}" for ln in texts[key].splitlines())
+    head = f"{label} `{key}`" if label else f"`{key}`"
+    return [f"**{head}**: {_source_pointer(clause, docs[clause.doc_id])}", "", quoted, ""]
+
+
+def grep_block(terms: list[str], clauses: list[Clause]) -> list[str]:
+    """Every corpus hit per probe term, as sheet lines."""
+    lines = ["**Corpus grep** (confirm no hit answers the question):", ""]
+    for term in terms:
+        hits = _grep(term, clauses)
+        lines.append(f"- `{term}`: {len(hits)} hit(s)" if hits else f"- `{term}`: no hits")
+        lines += [f"  - {hit}" for hit in hits[:MAX_HITS]]
+        if len(hits) > MAX_HITS:
+            lines.append(f"  - … {len(hits) - MAX_HITS} more")
+    return [*lines, ""]
+
+
+def build_sheet(items: list[EvalItem], clauses: list[Clause], split: str) -> str:
+    docs = manifest_docs()
+    texts, owner = clause_index(clauses)
 
     verified = sum(i.verified for i in items)
     lines = [
@@ -78,23 +111,9 @@ def build_sheet(items: list[EvalItem], clauses: list[Clause], split: str) -> str
         if item.notes:
             lines += [f"**Notes:** {item.notes}", ""]
         for key in item.gold_clauses:
-            clause = owner[key]
-            quoted = "\n".join(f"> {ln}" for ln in texts[key].splitlines())
-            lines += [
-                f"**Gold `{key}`**: {_source_pointer(clause, docs[clause.doc_id])}",
-                "",
-                quoted,
-                "",
-            ]
+            lines += clause_block(key, texts, owner, docs, label="Gold")
         if not item.answerable:
-            lines += ["**Corpus grep** (confirm no hit answers the question):", ""]
-            for term in item.probe_terms:
-                hits = _grep(term, clauses)
-                lines.append(f"- `{term}`: {len(hits)} hit(s)" if hits else f"- `{term}`: no hits")
-                lines += [f"  - {hit}" for hit in hits[:MAX_HITS]]
-                if len(hits) > MAX_HITS:
-                    lines.append(f"  - … {len(hits) - MAX_HITS} more")
-            lines.append("")
+            lines += grep_block(item.probe_terms, clauses)
     return "\n".join(lines)
 
 
@@ -110,10 +129,49 @@ def _grep(pattern: str, clauses: list[Clause]) -> list[str]:
     return hits
 
 
+CANDIDATE_CHECKLIST = """\
+Candidates are topics and clause IDs only; nothing here is gold.
+For each one you keep, against the source (not this sheet's text):
+1. Cross-reference: the source clause really makes the quoted reference, and the
+   target clause is what it points to. Write the question so it needs both.
+2. Unanswerable: no grep hit answers the specific question; the listed clauses
+   are only adjacent.
+Then write the question and reference answer yourself.
+"""
+
+
+def build_candidate_sheet(cands: list[dict], clauses: list[Clause]) -> str:
+    docs = manifest_docs()
+    texts, owner = clause_index(clauses)
+    lines = [f"# Test-set candidates ({len(cands)})", "", CANDIDATE_CHECKLIST]
+    for cand in cands:
+        lines += [f"## [ ] {cand['id']} · {cand['type']}", "", f"**Topic:** {cand['topic']}", ""]
+        if cand.get("evidence"):
+            lines += [f"**Reference text:** {cand['evidence']}", ""]
+        label = "Candidate gold" if cand["type"] != "unanswerable" else "Near miss"
+        for key in cand["clauses"]:
+            lines += clause_block(key, texts, owner, docs, label=label)
+        if cand["type"] == "unanswerable":
+            lines += grep_block(cand["probe_terms"], clauses)
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Write a review sheet for an eval split.")
     parser.add_argument("--split", default="dev", choices=["dev", "test"])
-    split = parser.parse_args().split
+    parser.add_argument(
+        "--candidates", action="store_true", help="review data/private/candidates/ instead"
+    )
+    args = parser.parse_args()
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    if args.candidates:
+        source = PROJECT_ROOT / "data" / "private" / "candidates" / "test_candidates.jsonl"
+        cands = [json.loads(line) for line in source.read_text().splitlines() if line.strip()]
+        out = OUT_DIR / "test_candidates_review.md"
+        out.write_text(build_candidate_sheet(cands, load_corpus()))
+        print(f"wrote {out.relative_to(PROJECT_ROOT)}")
+        return
+    split = args.split
     items = load_items(PROJECT_ROOT / "data" / "eval" / f"{split}.jsonl")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path: Path = OUT_DIR / f"{split}_review.md"
