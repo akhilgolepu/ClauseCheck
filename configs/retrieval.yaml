@@ -1,0 +1,27 @@
+# Phase 2 retrieval configuration: structure-aware chunks, hybrid BM25 + dense
+# with reciprocal rank fusion, cross-encoder reranker. The ablation grid in
+# configs/ablations/phase2.yaml varies one part at a time from here.
+name: phase2-clause-hybrid-rerank
+seed: 0
+
+chunking:
+  strategy: clause      # one chunk per clause; oversize clauses split at sub-paragraphs
+  max_tokens: 400       # cl100k tokens, header included
+  headers: true         # "Document > section path" prefix for indexing and for the model
+
+retrieval:
+  method: hybrid        # bm25 | dense | hybrid
+  top_k: 10
+  rrf_k: 60             # standard RRF constant
+  depth: 50             # each first-stage list feeds this many candidates to fusion
+  embedder:
+    model: BAAI/bge-small-en-v1.5
+    query_prefix: "Represent this sentence for searching relevant passages: "
+    passage_prefix: ""
+  reranker:
+    enabled: true
+    model: BAAI/bge-reranker-base
+    depth: 50           # candidates the cross-encoder rescores per query
+
+generation:
+  enabled: false        # Phase 2 is retrieval-only

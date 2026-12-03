@@ -31,7 +31,13 @@ class Chunk:
     start: int
     end: int
     clause_ids: list[str] = field(default_factory=list)  # corpus-wide keys, "DOC:clause"
-    n_tokens: int = 0
+    n_tokens: int = 0  # tokens a model reads for this chunk: header plus text
+    header: str = ""  # "Document > section path"; not part of the span
+
+    @property
+    def index_text(self) -> str:
+        """What retrievers index and embed."""
+        return f"{self.header}\n{self.text}" if self.header else self.text
 
 
 @lru_cache
@@ -144,4 +150,88 @@ def fixed_size_chunks(
         )
         if last >= len(tokens):
             break
+    return chunks
+
+
+SENTENCE_END = re.compile(r"(?<=[.;:])\s+")
+
+
+def _pieces(text: str, start: int, end: int, enc: tiktoken.Encoding, limit: int) -> list[int]:
+    """Cut points inside text[start:end] so each piece fits in `limit` tokens.
+
+    Prefers line starts (sub-paragraph boundaries), then sentence ends, then
+    falls back to token windows for a single over-long sentence.
+    """
+
+    def fits(a: int, b: int) -> bool:
+        return len(enc.encode(text[a:b])) <= limit
+
+    if fits(start, end):
+        return []
+    for boundary in (r"\n(?=\S)", SENTENCE_END.pattern):
+        marks = [start + m.end() for m in re.finditer(boundary, text[start:end])]
+        if not marks:
+            continue
+        cuts, piece_start = [], start
+        for prev, mark in zip([start, *marks], [*marks, end], strict=True):
+            if not fits(piece_start, mark) and prev > piece_start:
+                cuts.append(prev)
+                piece_start = prev
+        bounds = [start, *cuts, end]
+        if all(fits(a, b) for a, b in zip(bounds, bounds[1:], strict=False)):
+            return cuts
+        # Some piece is still too long: split those pieces further.
+        refined = []
+        for a, b in zip(bounds, bounds[1:], strict=False):
+            refined += [a] if a != start else []
+            refined += _pieces(text, a, b, enc, limit)
+        return sorted(set(refined))
+    tokens = enc.encode(text[start:end])
+    _, offsets = enc.decode_with_offsets(tokens)
+    return [start + offsets[i] for i in range(limit, len(tokens), limit)]
+
+
+def clause_chunks(
+    clauses: list[Clause],
+    max_tokens: int = 400,
+    headers: bool = True,
+    doc_title: str | None = None,
+    encoding: str = "cl100k_base",
+) -> list[Chunk]:
+    """Structure-aware: one chunk per clause; oversize clauses split at sub-paragraphs.
+
+    With headers, each chunk carries "Document > section path" for indexing and
+    for the model, which a clause cut out of its document otherwise loses.
+    """
+    if not clauses:
+        return []
+    doc_id = clauses[0].doc_id
+    text, spans = render_document(clauses)
+    enc = _encoding(encoding)
+    chunks = []
+    for clause in clauses:
+        header = ""
+        if headers:
+            header = " > ".join([doc_title or doc_id, *clause.section_path])
+        budget = max_tokens - (len(enc.encode(header + "\n")) if header else 0)
+        start, end = spans[clause.key]
+        bounds = [start, *_pieces(text, start, end, enc, budget), end]
+        for i, (a, b) in enumerate(zip(bounds, bounds[1:], strict=False)):
+            a, b = (
+                a + len(text[a:b]) - len(text[a:b].lstrip()),
+                b - (len(text[a:b]) - len(text[a:b].rstrip())),
+            )
+            piece = text[a:b]
+            chunks.append(
+                Chunk(
+                    chunk_id=clause.key if len(bounds) == 2 else f"{clause.key}#{i}",
+                    doc_id=doc_id,
+                    text=piece,
+                    start=a,
+                    end=b,
+                    clause_ids=[k for k, span in spans.items() if covers((a, b), span)],
+                    n_tokens=len(enc.encode(f"{header}\n{piece}" if header else piece)),
+                    header=header,
+                )
+            )
     return chunks

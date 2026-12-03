@@ -24,10 +24,10 @@ from eval.metrics import percentile, recall_at_budget, recall_at_k, reciprocal_r
 from eval.runlog import _git, save_run
 from generation.baseline import answer
 from generation.ollama import OllamaClient
-from ingest.chunking import Chunk, clause_keys, fixed_size_chunks
+from ingest.chunking import clause_keys
+from ingest.fetch import load_manifest
 from ingest.parse import load_corpus
-from ingest.schema import Clause
-from retrieval.bm25 import BM25Retriever
+from retrieval.pipeline import build_chunks, build_retriever
 
 EVAL_DIR = PROJECT_ROOT / "data" / "eval"
 KS = (1, 3, 5, 10)
@@ -48,21 +48,6 @@ def guard_test_set(path: Path) -> None:
         f.write(f"{datetime.now(UTC).isoformat()} commit={_git('rev-parse', 'HEAD')}\n")
 
 
-def build_chunks(clauses: list[Clause], cfg: dict[str, Any]) -> list[Chunk]:
-    if cfg["strategy"] != "fixed":
-        raise ValueError(f"unknown chunking strategy {cfg['strategy']!r}")
-    by_doc: dict[str, list[Clause]] = {}
-    for clause in clauses:
-        by_doc.setdefault(clause.doc_id, []).append(clause)
-    return [
-        chunk
-        for doc_clauses in by_doc.values()
-        for chunk in fixed_size_chunks(
-            doc_clauses, cfg.get("max_tokens", 500), cfg.get("overlap_tokens", 0)
-        )
-    ]
-
-
 def _ms(seconds: list[float]) -> dict[str, float]:
     if not seconds:
         return {}
@@ -70,7 +55,9 @@ def _ms(seconds: list[float]) -> dict[str, float]:
     return {"p50": round(percentile(ms, 50), 1), "p95": round(percentile(ms, 95), 1)}
 
 
-def run(config: dict[str, Any], split: str, limit: int | None, generate: bool) -> Path:
+def run(
+    config: dict[str, Any], split: str, limit: int | None, generate: bool, verbose: bool = True
+) -> Path:
     path = EVAL_DIR / f"{split}.jsonl"
     if split == "test":
         guard_test_set(path)
@@ -80,10 +67,11 @@ def run(config: dict[str, Any], split: str, limit: int | None, generate: bool) -
     if problems:
         sys.exit("Eval set is invalid:\n  " + "\n  ".join(problems))
 
-    chunks = build_chunks(clauses, config["chunking"])
-    if config["retrieval"]["method"] != "bm25":
-        raise ValueError(f"unknown retrieval method {config['retrieval']['method']!r}")
-    retriever = BM25Retriever(chunks)
+    manifest = load_manifest(get_settings().corpus_manifest_path)
+    titles = {d["doc_id"]: d["title"] for d in manifest["documents"]}
+    chunks = build_chunks(clauses, config["chunking"], titles)
+    retriever = build_retriever(chunks, config["retrieval"])
+    retriever.search("warm-up", 1)  # untimed: loads models onto the GPU
     top_k = config["retrieval"].get("top_k", 10)
 
     gen_cfg = config.get("generation", {})
@@ -130,7 +118,8 @@ def run(config: dict[str, Any], split: str, limit: int | None, generate: bool) -
             }
         total_s.append(time.perf_counter() - started)
         details.append(record)
-        print(f"  {item.id} {item.type:<13} r@5={record.get('recall@5', '-')}", flush=True)
+        if verbose:
+            print(f"  {item.id} {item.type:<13} r@5={record.get('recall@5', '-')}", flush=True)
 
     answerable = [d for d in details if "rr" in d]
     metrics: dict[str, Any] = {
@@ -174,7 +163,8 @@ def run(config: dict[str, Any], split: str, limit: int | None, generate: bool) -
         }
     run_config = {**config, "split": split, "limit": limit, "generation_ran": generate}
     path = save_run(run_config, metrics, ops, details=details)
-    print(yaml.safe_dump({"metrics": metrics, "ops": ops}, sort_keys=False))
+    if verbose:
+        print(yaml.safe_dump({"metrics": metrics, "ops": ops}, sort_keys=False))
     print(f"saved {path.relative_to(PROJECT_ROOT)}")
     return path
 

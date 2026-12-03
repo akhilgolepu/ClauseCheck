@@ -28,3 +28,6 @@ data/private/*
 # Local tooling
 .claude/settings.local.json
 graphify-out/
+
+# Embedding cache (rebuilt on demand)
+data/cache/

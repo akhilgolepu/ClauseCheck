@@ -1,7 +1,7 @@
 """Naive baseline answerer: passages in, free-text answer out. No citation check, no abstention."""
 
 from generation.ollama import Completion, OllamaClient
-from retrieval.bm25 import Hit
+from retrieval.base import Hit
 
 SYSTEM = (
     "You answer questions about pharmaceutical and medical-device quality regulations "

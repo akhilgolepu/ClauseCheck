@@ -1,16 +1,9 @@
-"""In-memory BM25 over chunks (the Phase 1 baseline; Postgres full-text arrives in Phase 2)."""
-
-from dataclasses import dataclass
+"""In-memory BM25 over chunks."""
 
 import bm25s
 
 from ingest.chunking import Chunk
-
-
-@dataclass
-class Hit:
-    chunk: Chunk
-    score: float
+from retrieval.base import Hit
 
 
 def _tokens(texts: list[str]) -> list[list[str]]:
@@ -24,7 +17,7 @@ class BM25Retriever:
     def __init__(self, chunks: list[Chunk]) -> None:
         self.chunks = chunks
         self.index = bm25s.BM25()
-        self.index.index(_tokens([c.text for c in chunks]), show_progress=False)
+        self.index.index(_tokens([c.index_text for c in chunks]), show_progress=False)
 
     def search(self, query: str, k: int = 10) -> list[Hit]:
         """Top-k chunks by BM25 score; chunks sharing no term with the query are left out."""

@@ -1,5 +1,7 @@
-# Uses the active environment's python (e.g. after `conda activate <env>`)
-PY ?= python
+# Active environment's python (e.g. after `conda activate <env>`); PYTHONPATH is
+# cleared so packages from other stacks on it (e.g. ROS) can't shadow ours or inject
+# pytest plugins.
+PY ?= env -u PYTHONPATH python
 CONFIG ?=
 SPLIT ?= dev
 

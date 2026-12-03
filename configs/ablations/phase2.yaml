@@ -1,0 +1,41 @@
+# Phase 2 retrieval ablations (dev split, retrieval only). Each variant overrides
+# the base config with dotted keys. Compare on recall@1000tok: recall@k favours
+# bigger chunks.
+base: configs/retrieval.yaml
+
+variants:
+  # Chunking x retrieval, no reranker
+  - name: fixed500 / bm25 (Phase 1 baseline)
+    set: {chunking: {strategy: fixed, max_tokens: 500}, retrieval.method: bm25, retrieval.reranker.enabled: false}
+  - name: fixed500 / dense
+    set: {chunking: {strategy: fixed, max_tokens: 500}, retrieval.method: dense, retrieval.reranker.enabled: false}
+  - name: fixed500 / hybrid
+    set: {chunking: {strategy: fixed, max_tokens: 500}, retrieval.method: hybrid, retrieval.reranker.enabled: false}
+  - name: clause / bm25
+    set: {chunking.headers: false, retrieval.method: bm25, retrieval.reranker.enabled: false}
+  - name: clause / dense
+    set: {chunking.headers: false, retrieval.method: dense, retrieval.reranker.enabled: false}
+  - name: clause / hybrid
+    set: {chunking.headers: false, retrieval.method: hybrid, retrieval.reranker.enabled: false}
+  - name: clause+headers / bm25
+    set: {retrieval.method: bm25, retrieval.reranker.enabled: false}
+  - name: clause+headers / dense
+    set: {retrieval.method: dense, retrieval.reranker.enabled: false}
+  - name: clause+headers / hybrid
+    set: {retrieval.method: hybrid, retrieval.reranker.enabled: false}
+
+  # Reranker on
+  - name: fixed500 / hybrid + rerank
+    set: {chunking: {strategy: fixed, max_tokens: 500}}
+  - name: clause+headers / bm25 + rerank
+    set: {retrieval.method: bm25}
+  - name: clause+headers / dense + rerank
+    set: {retrieval.method: dense}
+  - name: clause+headers / hybrid + rerank (base)
+    set: {}
+
+  # Embedder and chunk size, on the base pipeline
+  - name: clause+headers / hybrid + rerank, bge-base
+    set: {retrieval.embedder.model: BAAI/bge-base-en-v1.5}
+  - name: clause+headers max256 / hybrid + rerank
+    set: {chunking.max_tokens: 256}
