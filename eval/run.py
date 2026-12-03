@@ -27,7 +27,9 @@ from generation.ollama import OllamaClient
 from ingest.chunking import clause_keys
 from ingest.fetch import load_manifest
 from ingest.parse import load_corpus
-from retrieval.pipeline import build_chunks, build_retriever
+from retrieval.load import ensure_index
+from retrieval.pipeline import build_chunks, build_retriever, needs_postgres
+from retrieval.store import PgStore
 
 EVAL_DIR = PROJECT_ROOT / "data" / "eval"
 KS = (1, 3, 5, 10)
@@ -70,7 +72,11 @@ def run(
     manifest = load_manifest(get_settings().corpus_manifest_path)
     titles = {d["doc_id"]: d["title"] for d in manifest["documents"]}
     chunks = build_chunks(clauses, config["chunking"], titles)
-    retriever = build_retriever(chunks, config["retrieval"], clauses)
+    store, index_name = None, None
+    if needs_postgres(config["retrieval"]):
+        store = PgStore.connect(get_settings().database_url)
+        index_name, chunks = ensure_index(store, config, clauses)
+    retriever = build_retriever(chunks, config["retrieval"], clauses, store, index_name)
     retriever.search("warm-up", 1)  # untimed: loads models onto the GPU
     top_k = config["retrieval"].get("top_k", 10)
 

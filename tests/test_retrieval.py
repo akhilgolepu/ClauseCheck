@@ -141,3 +141,13 @@ def test_reranker_reorders_candidates_and_returns_probabilities() -> None:
     )
     assert [h.chunk.chunk_id for h in hits] == ["b", "c", "a"]
     assert all(0 < h.score < 1 for h in hits)
+
+
+def test_postgres_backends_require_a_store() -> None:
+    from retrieval.pipeline import build_retriever, needs_postgres
+
+    cfg = {"method": "bm25", "lexical": "pg_fts"}
+    assert needs_postgres(cfg)
+    assert not needs_postgres({"method": "hybrid"})
+    with pytest.raises(ValueError, match="reads Postgres"):
+        build_retriever(CHUNKS, cfg)

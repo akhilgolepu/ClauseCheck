@@ -5,7 +5,7 @@ PY ?= env -u PYTHONPATH python
 CONFIG ?=
 SPLIT ?= dev
 
-.PHONY: help up down logs test lint format typecheck check ingest llm eval
+.PHONY: help up down logs test lint format typecheck check ingest index llm eval
 
 help:
 	@echo "up         start Postgres+pgvector and the API (docker compose)"
@@ -17,6 +17,7 @@ help:
 	@echo "typecheck  mypy"
 	@echo "check      lint + typecheck + test"
 	@echo "ingest     fetch the corpus (hash-checked) and parse it into data/parsed/"
+	@echo "index      load the corpus and the retrieval index into Postgres (needs make up)"
 	@echo "llm        pull the local answer model (needs a running ollama serve)"
 	@echo "eval       make eval CONFIG=configs/baseline.yaml SPLIT=dev|test"
 
@@ -49,6 +50,9 @@ check: lint typecheck test
 ingest:
 	$(PY) -m ingest.fetch
 	$(PY) -m ingest.parse
+
+index:
+	$(PY) -m retrieval.load --config configs/retrieval.yaml
 
 llm:
 	ollama pull qwen3:8b

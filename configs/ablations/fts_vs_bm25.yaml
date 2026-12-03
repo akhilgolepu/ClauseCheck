@@ -1,0 +1,22 @@
+# FR-RET-1: Postgres full-text search vs in-memory BM25 as the lexical retriever,
+# on the same structure-aware chunks (needs Postgres: `make up`).
+# Run only after the dev labels are verified:
+#   python -m eval.ablate --grid configs/ablations/fts_vs_bm25.yaml
+base: configs/retrieval.yaml
+
+variants:
+  - name: lexical only / BM25 (in memory)
+    set: {retrieval.method: bm25, retrieval.lexical: bm25, retrieval.reranker.enabled: false}
+  - name: lexical only / Postgres full text
+    set: {retrieval.method: bm25, retrieval.lexical: pg_fts, retrieval.reranker.enabled: false}
+  - name: hybrid / BM25
+    set: {retrieval.lexical: bm25, retrieval.reranker.enabled: false}
+  - name: hybrid / Postgres full text
+    set: {retrieval.lexical: pg_fts, retrieval.reranker.enabled: false}
+  - name: hybrid + rerank / BM25
+    set: {retrieval.lexical: bm25}
+  - name: hybrid + rerank / Postgres full text
+    set: {retrieval.lexical: pg_fts}
+  # Consistency check: pgvector exact search must reproduce in-memory dense exactly.
+  - name: hybrid + rerank / BM25 + pgvector
+    set: {retrieval.lexical: bm25, retrieval.vectors: pgvector}

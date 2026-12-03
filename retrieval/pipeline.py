@@ -5,6 +5,7 @@ what is evaluated is what is served. Config shape (see configs/retrieval.yaml):
 
     chunking:  {strategy: fixed | clause, max_tokens, overlap_tokens, headers}
     retrieval: {method: bm25 | dense | hybrid, rrf_k, depth,
+                lexical: bm25 | pg_fts, vectors: memory | pgvector,
                 embedder: {model, query_prefix, passage_prefix},
                 reranker: {enabled, model, depth},
                 expand: {enabled, top_n}}
@@ -20,7 +21,9 @@ from retrieval.bm25 import BM25Retriever
 from retrieval.dense import DenseRetriever, Embedder, SentenceTransformerEncoder
 from retrieval.expand import CrossRefExpander
 from retrieval.hybrid import HybridRetriever
+from retrieval.pg import PgFullTextRetriever, PgVectorRetriever
 from retrieval.rerank import CrossEncoderScorer, RerankedRetriever
+from retrieval.store import PgStore
 
 
 def build_chunks(
@@ -64,31 +67,53 @@ def _scorer(model: str) -> CrossEncoderScorer:
     return CrossEncoderScorer(model, device=_device())
 
 
-def _dense(chunks: list[Chunk], cfg: dict[str, Any]) -> DenseRetriever:
+def build_embedder(cfg: dict[str, Any]) -> Embedder:
     model = cfg["model"]
-    embedder = Embedder(
+    return Embedder(
         _encoder(model),
         model,
         query_prefix=cfg.get("query_prefix", ""),
         passage_prefix=cfg.get("passage_prefix", ""),
     )
-    return DenseRetriever(chunks, embedder)
+
+
+def needs_postgres(cfg: dict[str, Any]) -> bool:
+    return cfg.get("lexical") == "pg_fts" or cfg.get("vectors") == "pgvector"
 
 
 def build_retriever(
-    chunks: list[Chunk], cfg: dict[str, Any], clauses: list[Clause] | None = None
+    chunks: list[Chunk],
+    cfg: dict[str, Any],
+    clauses: list[Clause] | None = None,
+    store: PgStore | None = None,
+    index_name: str | None = None,
 ) -> Retriever:
+    """In-memory by default; `lexical: pg_fts` / `vectors: pgvector` read the store's index."""
+    if needs_postgres(cfg) and (store is None or index_name is None):
+        raise ValueError("this retrieval config reads Postgres: pass store and index_name")
+
+    def lexical() -> Retriever:
+        if cfg.get("lexical", "bm25") == "pg_fts":
+            assert store is not None and index_name is not None
+            return PgFullTextRetriever(store, index_name, chunks)
+        return BM25Retriever(chunks)
+
+    def dense() -> Retriever:
+        embedder = build_embedder(cfg["embedder"])
+        if cfg.get("vectors", "memory") == "pgvector":
+            assert store is not None and index_name is not None
+            return PgVectorRetriever(store, index_name, chunks, embedder)
+        return DenseRetriever(chunks, embedder)
+
     method = cfg["method"]
     retriever: Retriever
     if method == "bm25":
-        retriever = BM25Retriever(chunks)
+        retriever = lexical()
     elif method == "dense":
-        retriever = _dense(chunks, cfg["embedder"])
+        retriever = dense()
     elif method == "hybrid":
         retriever = HybridRetriever(
-            [BM25Retriever(chunks), _dense(chunks, cfg["embedder"])],
-            rrf_k=cfg.get("rrf_k", 60),
-            depth=cfg.get("depth", 50),
+            [lexical(), dense()], rrf_k=cfg.get("rrf_k", 60), depth=cfg.get("depth", 50)
         )
     else:
         raise ValueError(f"unknown retrieval method {method!r}")
