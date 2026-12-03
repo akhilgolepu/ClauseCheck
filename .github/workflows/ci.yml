@@ -47,7 +47,19 @@ jobs:
         with:
           path: .cache/tiktoken
           key: tiktoken-cl100k_base
-      - run: make check
+      # The same checks as `make check`, one step each, so a failure is visible
+      # from the check run; ruff and pytest failures also become annotations.
+      - name: Lint
+        run: python -m ruff check . --output-format=github
+      - name: Format
+        if: success() || failure()  # report every check, not just the first failure
+        run: python -m ruff format --check .
+      - name: Types
+        if: success() || failure()  # report every check, not just the first failure
+        run: python -m mypy core api eval ingest retrieval generation agent
+      - name: Tests
+        if: success() || failure()  # report every check, not just the first failure
+        run: python -m pytest -rs
 
   # Dev-subset retrieval eval with a regression gate (FR-OPS-2). Off until the
   # repository variable CLAUSECHECK_EVAL is "true": it needs verified dev labels and
