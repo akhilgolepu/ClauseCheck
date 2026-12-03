@@ -86,6 +86,40 @@ Targets are pending sign-off; treat the +0.10 margin as a floor, not as evidence
 
 Known parsing limitation: some ICH Q9(R1) Annex II section titles absorb their first bold sub-heading.
 
+## Phase 2 retrieval ablations (dev set, provisional)
+
+**Provisional:** all 50 dev gold labels were still `verified: false` when this ran. Re-run the grid after verification before treating any row as a result. With 40 answerable items, one question moves a recall mean by up to 0.025, so gaps under ~0.05 are noise.
+
+Full table (17 variants, every run file listed): `eval/runs/ablations/20261203T050134Z_phase2.md`, commit bab2cc4, clean tree. Retrieval only; reranking on the dev PC's RTX 5060.
+
+| Variant | R@500tok | **R@1000tok** | R@2500tok | R@5 | MRR | Retrieval p50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| fixed500 / bm25 (Phase 1 baseline) | 0.446 | 0.575 | 0.725 | 0.725 | 0.676 | <1 ms |
+| fixed500 / hybrid | 0.508 | 0.588 | 0.825 | 0.825 | 0.743 | 8 ms |
+| clause / bm25 | 0.512 | 0.688 | 0.863 | 0.625 | 0.638 | <1 ms |
+| clause+headers / bm25 | 0.608 | 0.750 | 0.875 | 0.717 | 0.656 | <1 ms |
+| clause+headers / hybrid | 0.729 | 0.825 | 0.863 | 0.800 | 0.733 | 7 ms |
+| fixed500 / hybrid + rerank | 0.433 | 0.625 | 0.713 | 0.713 | 0.678 | 573 ms |
+| clause+headers / hybrid + rerank | 0.767 | 0.879 | 0.950 | 0.867 | 0.841 | 414 ms |
+| ... + cross-ref expansion (top 3) | 0.779 | **0.904** | 0.963 | 0.879 | 0.837 | 412 ms |
+| ... dense instead of hybrid | 0.767 | 0.892 | 0.975 | 0.867 | 0.843 | 421 ms |
+| ... bge-base instead of bge-small | 0.767 | 0.904 | 0.975 | 0.867 | 0.841 | 411 ms |
+| ... 256-token clause limit | 0.792 | 0.879 | 0.942 | 0.854 | 0.830 | 313 ms |
+
+What mattered:
+
+1. **Clause boundaries.** Same BM25, structure-aware chunks: recall@1000tok 0.575 → 0.688. Adding "Document > section path" headers → 0.750. Headers help lexical and hybrid retrieval but cost dense-only retrieval at 1000 tokens (0.812 → 0.725): they take tokens and dominate short chunks' embeddings.
+2. **Hybrid beats either retriever alone** without a reranker (0.825 at 1000 tokens).
+3. **The reranker is the largest single gain**: MRR 0.733 → 0.841, recall@1000tok 0.825 → 0.879. With it, the first stage barely matters (BM25, dense and hybrid are within one question). It *hurts* fixed 500-token chunks (R@5 0.825 → 0.713), because the cross-encoder reads at most 512 word-piece tokens and truncates them.
+4. **Cross-reference expansion** (FR-RET-4) fixes the two cross-reference items it targets: d036 (Q9(R1) 5.3 → Q10 1.6.1) and d037 (Q9(R1) 4.6 → 4.4), cross-reference recall@1000tok 0.817 → 0.917, at the cost of one gold clause moving from rank 2 to 3 (d034). Caveat: the cross-document link behind d036 ("ICH Q10, Section 1.6.1") was added to the parser after seeing d036 fail; the rule is general, but it was tuned on dev.
+5. **Model size and chunk size don't matter here**: bge-base adds one question (d007); a 256-token limit changes nothing at 1000 tokens and cuts reranking time by a quarter.
+
+**Phase 2 exit check** (target ≥ 0.675 recall@1000tok, a floor): the hybrid + reranker pipeline reaches 0.879, provisionally passed.
+
+**Recommended configuration** (decide after verification): clause chunks (400 tokens, headers), hybrid BM25 + bge-small with RRF, bge-reranker-base, cross-reference expansion over the top 3 hits. Ties are broken toward hybrid, which keeps exact-term matching for queries by clause number (the dev set barely tests these), and toward the smaller embedder.
+
+Still missed at 1000 tokens: d007 and d016 (paraphrased lookups), d019, d029, d031 (11.30 is never retrieved: the question describes open systems without naming them), d033. Pending: the Postgres store and the Postgres full-text vs BM25 comparison (FR-RET-1), blocked while Docker is unavailable.
+
 ## Eval hygiene and the test-set freeze rule
 
 1. Eval set: ~150 items. Dev (~50) is for tuning; test (~100, ~20% unanswerable) is frozen at the end of Week 3.
